@@ -1,9 +1,10 @@
 import bcryptjs from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { validateSignUpData, validateLoginData, validatePassword } from '../validators/authValidator.js';
-import { User } from '../models/index.js';
+import { User, sequelize } from '../models/index.js';
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
+import { Op } from 'sequelize';
 
 /**
  * AuthService - Handles authentication logic
@@ -121,7 +122,7 @@ class AuthService {
     if (!user || !user.email) return { success: true, message: 'If the account exists, a reset email has been sent' };
     const otp = String(Math.floor(100000 + Math.random() * 900000));
     const otpHash = crypto.createHash('sha256').update(otp).digest('hex');
-    await user.update({ reset_password_otp_hash: otpHash, reset_password_otp_expires: new Date(Date.now() + 10 * 60 * 1000), reset_password_token: null, reset_password_expires: null });
+    await user.update({ reset_password_otp_hash: otpHash, reset_password_otp_expires: sequelize.literal('DATE_ADD(NOW(), INTERVAL 10 MINUTE)'), reset_password_token: null, reset_password_expires: null });
     const transporter = nodemailer.createTransport({
       host: process.env.SMTP_HOST,
       port: Number(process.env.SMTP_PORT || 587),
@@ -139,20 +140,20 @@ class AuthService {
 
   static async verifyPasswordResetOtp(identifier, otp) {
     const where = identifier.includes('@') ? { email: identifier } : { phone: identifier };
-    const user = await User.findOne({ where: { ...where, is_deleted: false } });
-    if (!user || !user.reset_password_otp_hash || !user.reset_password_otp_expires || user.reset_password_otp_expires < new Date()) throw new Error('OTP is invalid or expired');
+    const user = await User.findOne({ where: { ...where, is_deleted: false, reset_password_otp_expires: { [Op.gt]: sequelize.fn('NOW') } } });
+    if (!user || !user.reset_password_otp_hash) throw new Error('OTP is invalid or expired');
     const hash = crypto.createHash('sha256').update(String(otp)).digest('hex');
     if (hash !== user.reset_password_otp_hash) throw new Error('Invalid OTP');
     const resetToken = crypto.randomBytes(32).toString('hex');
-    await user.update({ reset_password_token: resetToken, reset_password_expires: new Date(Date.now() + 10 * 60 * 1000), reset_password_otp_hash: null, reset_password_otp_expires: null });
+    await user.update({ reset_password_token: resetToken, reset_password_expires: sequelize.literal('DATE_ADD(NOW(), INTERVAL 10 MINUTE)'), reset_password_otp_hash: null, reset_password_otp_expires: null });
     return { success: true, resetToken };
   }
 
   static async resetPassword(token, password, confirmPassword) {
     validatePassword(password);
     if (password !== confirmPassword) throw new Error('Passwords do not match');
-    const user = await User.findOne({ where: { reset_password_token: token, is_deleted: false } });
-    if (!user || !user.reset_password_expires || user.reset_password_expires < new Date()) throw new Error('Reset link is invalid or expired');
+    const user = await User.findOne({ where: { reset_password_token: token, is_deleted: false, reset_password_expires: { [Op.gt]: sequelize.fn('NOW') } } });
+    if (!user) throw new Error('Reset link is invalid or expired');
     await user.update({ password_hash: await bcryptjs.hash(password, 10), reset_password_token: null, reset_password_expires: null, reset_password_otp_hash: null, reset_password_otp_expires: null });
     return { success: true, message: 'Password reset successfully' };
   }
