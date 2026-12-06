@@ -1,7 +1,7 @@
 import { Op } from 'sequelize';
 import { Message, UserInteraction, User, UserProfile, UserPhoto } from '../models/index.js';
 
-const baseUrl = process.env.APP_URL || 'http://44.211.53.65:3000';
+const baseUrl = process.env.APP_URL || 'http://32.200.100.23:3000';
 
 // Check if two users have an accepted connection
 const areConnected = async (userA, userB) => {
